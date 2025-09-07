@@ -1,9 +1,12 @@
 use std::path::Path;
 
 use s2n_quic::Server;
-use tokio::io::AsyncWriteExt;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::{broadcast, oneshot},
+};
 
-use crate::ServerConfig;
+use crate::{BUFFER_LENGTH, ServerConfig, voice::play};
 
 pub async fn run<'a>(server_config: ServerConfig<'a>) {
     let mut server = Server::builder()
@@ -26,28 +29,22 @@ pub async fn run<'a>(server_config: ServerConfig<'a>) {
             "Client Address = {}",
             connection.remote_addr().unwrap().to_string()
         );
-        while let Ok(Some(mut stream)) = connection.accept_bidirectional_stream().await {
-            println!(
-                "{}",
-                String::from_utf8(stream.receive().await.unwrap().unwrap().to_vec()).unwrap()
-            );
-            match stream.send("Hi from Tahinli too".as_bytes().into()).await {
-                Ok(_) => {
-                    if let Err(err_val) = stream.flush().await {
-                        eprintln!("Error: Flush | {}", err_val);
-                    }
-                }
-                Err(err_val) => eprintln!("Error: Send | {}", err_val),
-            }
-            if let Err(err_val) = stream.close().await {
-                eprintln!("Error: Stream Close | {}", err_val);
-            }
+        let (speaker_sender, speaker_receiver) = broadcast::channel::<f32>(BUFFER_LENGTH);
+        let (stop_signal_sender, stop_signal_receiver) = oneshot::channel::<bool>();
 
-            if let Err(err_val) = stream.shutdown().await {
-                eprintln!("Error: Stream Shutdown | {}", err_val);
-            }
-            return;
+        let stream = connection
+            .accept_bidirectional_stream()
+            .await
+            .unwrap()
+            .unwrap();
+
+        tokio::spawn(play(speaker_receiver, stop_signal_receiver));
+
+        let (mut receive_stream, send_stream) = stream.split();
+        while let Ok(data) = receive_stream.read_f32_le().await {
+            speaker_sender.send(data).unwrap();
         }
+
         return;
     }
 }

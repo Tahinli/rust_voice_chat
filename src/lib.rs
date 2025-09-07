@@ -12,6 +12,7 @@ struct TOML {
 
 const SERVER_CONFIG_FILE_LOCATION: &str = "configs/server_config.toml";
 const CLIENT_CONFIG_FILE_LOCATION: &str = "configs/client_config.toml";
+const BUFFER_LENGTH: usize = 1000000;
 
 #[derive(Debug)]
 struct ServerConfig<'a> {
