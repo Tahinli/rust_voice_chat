@@ -47,6 +47,8 @@ pub async fn play(
                     Ok(received_sample) => *sample = received_sample,
                     Err(err_val) => eprintln!("Error: Speaker Receive | {}", err_val),
                 }
+            } else {
+                *sample = 0.0;
             }
         }
     };

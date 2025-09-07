@@ -1,8 +1,8 @@
-use std::{net::SocketAddr, path::Path};
+use std::{io, net::SocketAddr, path::Path};
 
 use s2n_quic::{Client, client::Connect};
 use tokio::{
-    io::AsyncWriteExt,
+    io::AsyncReadExt,
     sync::{broadcast, oneshot},
 };
 
@@ -32,26 +32,33 @@ pub async fn run<'a>(client_config: ClientConfig<'a>) {
     };
     connection.keep_alive(true).unwrap();
 
-    let (microphone_sender, mut microphone_receiver) = broadcast::channel::<f32>(BUFFER_LENGTH);
-    let (stop_signal_sender, stop_signal_receiver) = oneshot::channel::<bool>();
-
     let stream = connection.open_bidirectional_stream().await.unwrap();
+    let (mut receive_stream, mut send_stream) = stream.split();
 
-    tokio::spawn(record(microphone_sender, stop_signal_receiver));
+    let (microphone_sender, mut microphone_receiver) = broadcast::channel::<f32>(BUFFER_LENGTH);
+    let (speaker_sender, speaker_receiver) = broadcast::channel::<f32>(BUFFER_LENGTH);
 
-    let (receive_stream, mut send_stream) = stream.split();
-    while let Ok(sample) = microphone_receiver.recv().await {
-        send_stream
-            .send(sample.to_le_bytes().to_vec().into())
-            .await
-            .unwrap();
-    }
+    let (microphone_stop_signal_sender, microphone_stop_signal_receiver) =
+        oneshot::channel::<bool>();
+    let (spearker_stop_signal_sender, speaker_stop_signal_receiver) = oneshot::channel::<bool>();
 
-    if let Err(err_val) = send_stream.close().await {
-        eprintln!("Error: Stream Close | {}", err_val);
-    }
-
-    if let Err(err_val) = send_stream.shutdown().await {
-        eprintln!("Error: Stream Shutdown| {}", err_val);
-    }
+    tokio::spawn(play(speaker_receiver, speaker_stop_signal_receiver));
+    tokio::spawn(record(microphone_sender, microphone_stop_signal_receiver));
+    tokio::spawn(async move {
+        while let Ok(data) = receive_stream.read_f32_le().await {
+            speaker_sender.send(data).unwrap();
+        }
+    });
+    tokio::spawn(async move {
+        while let Ok(data) = microphone_receiver.recv().await {
+            send_stream
+                .send(data.to_le_bytes().to_vec().into())
+                .await
+                .unwrap();
+        }
+    });
+    let mut read_buffer = String::default();
+    io::stdin().read_line(&mut read_buffer).unwrap();
+    microphone_stop_signal_sender.send(true).unwrap();
+    spearker_stop_signal_sender.send(true).unwrap();
 }
